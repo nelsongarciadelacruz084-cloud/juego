@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Emoji Blast 💥</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: #1a1a2e;
+      font-family: Arial, sans-serif;
+      overflow: hidden;
+      height: 100vh;
+      cursor: crosshair;
+      user-select: none;
+    }
+
+    #hud {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 10px 20px;
+      background: #16213e;
+      border-bottom: 2px solid #e94560;
+      z-index: 100;
+      color: #fff;
+      font-size: 1.1rem;
+    }
+
+    #score { font-size: 1.5rem; font-weight: bold; color: #ffdd00; }
+    #level-label { color: #e94560; font-weight: bold; }
+    #lives-wrap { font-size: 1.4rem; }
+
+    #game-area { position: fixed; inset: 0; top: 48px; }
+
+    .emoji-obj { position: absolute; font-size: 2.2rem; cursor: pointer; }
+    .emoji-obj:hover { transform: scale(1.2); }
+
+    .explosion {
+      position: absolute;
+      font-size: 2.5rem;
+      pointer-events: none;
+      animation: boom 0.5s forwards;
+    }
+    @keyframes boom {
+      0%   { transform: scale(0.5); opacity: 1; }
+      100% { transform: scale(2.5); opacity: 0; }
+    }
+
+    .floating-score {
+      position: absolute;
+      font-size: 1.2rem;
+      font-weight: bold;
+      color: #ffdd00;
+      pointer-events: none;
+      animation: rise 0.8s forwards;
+    }
+    @keyframes rise {
+      0%   { opacity: 1; transform: translateY(0); }
+      100% { opacity: 0; transform: translateY(-60px); }
+    }
+
+    @keyframes fly {
+      0%   { transform: translate(0,0); opacity: 1; }
+      100% { transform: translate(var(--tx), var(--ty)); opacity: 0; }
+    }
+
+    #combo-display {
+      position: fixed;
+      top: 58px; left: 50%;
+      transform: translateX(-50%);
+      font-size: 1.4rem;
+      font-weight: bold;
+      color: #e94560;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.3s;
+      z-index: 90;
+    }
+    #combo-display.show { opacity: 1; }
+
+    body.danger { outline: 3px solid #e94560; }
+
+    #overlay {
+      position: fixed;
+      inset: 0;
+      background: rgba(26,26,46,0.95);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      z-index: 200;
+      color: #fff;
+      text-align: center;
+    }
+    #overlay h1 { font-size: 2.5rem; color: #ffdd00; }
+    #overlay p  { font-size: 1rem; color: #aaa; max-width: 320px; line-height: 1.5; }
+    #overlay .icon { font-size: 3.5rem; }
+    #final-score { font-size: 1.5rem; color: #00f5d4; font-weight: bold; }
+
+    #play-btn {
+      padding: 12px 36px;
+      font-size: 1.2rem;
+      font-weight: bold;
+      background: #e94560;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      margin-top: 6px;
+    }
+    #play-btn:hover { background: #c73652; }
+  </style>
+</head>
+<body>
+
+<div id="hud">
+  <div>⭐ Puntos: <span id="score">0</span></div>
+  <div id="lives-wrap"><span id="lives-text">❤️❤️❤️</span></div>
+  <div id="level-label">Nivel <span id="level-num">1</span></div>
+</div>
+
+<div id="game-area"></div>
+<div id="combo-display"></div>
+
+<div id="overlay">
+  <div class="icon">🎮</div>
+  <h1>Emoji Blast!</h1>
+  <p>Haz clic en los emojis antes de que lleguen al suelo. ¡Cada uno que escape te cuesta una vida! 💔</p>
+  <button id="play-btn" onclick="startGame()">¡JUGAR!</button>
+</div>
+
+<script>
+  const EMOJIS = ['😀','😂','🤩','😎','🥳','🤪','👻','💀','👾','🤖','👽','🎃','🐶','🐱','🦊','🐸','🐼','🦁','🦄','🍕','🍔','🍩','🎯','🚀','⭐'];
+  const COLORS  = ['#ff3cac','#ffdd00','#00f5d4','#ff6b6b','#a8ff78'];
+
+  let gameActive = false, score = 0, lives = 3, level = 1;
+  let spawnTimeout, levelInterval, combo = 0, comboTimer = null;
+  let emojisOnScreen = [];
+
+  const gameArea = document.getElementById('game-area');
+  const overlay  = document.getElementById('overlay');
+  const scoreEl  = document.getElementById('score');
+  const levelEl  = document.getElementById('level-num');
+  const livesEl  = document.getElementById('lives-text');
+  const comboEl  = document.getElementById('combo-display');
+
+  function updateLives() {
+    livesEl.textContent = '❤️'.repeat(lives) + '🖤'.repeat(3 - lives);
+  }
+
+  function startGame() {
+    overlay.style.display = 'none';
+    score = 0; lives = 3; level = 1; combo = 0;
+    scoreEl.textContent = '0';
+    levelEl.textContent = '1';
+    updateLives();
+    document.body.classList.remove('danger');
+    gameArea.innerHTML = '';
+    emojisOnScreen = [];
+    gameActive = true;
+    scheduleSpawn();
+    levelInterval = setInterval(increaseLevel, 12000);
+  }
+
+  function scheduleSpawn() {
+    if (!gameActive) return;
+    spawnEmoji();
+    spawnTimeout = setTimeout(scheduleSpawn, Math.max(500, 2200 - level * 150));
+  }
+
+  function spawnEmoji() {
+    if (!gameActive) return;
+    const areaW = gameArea.clientWidth;
+    const areaH = gameArea.clientHeight;
+    const el = document.createElement('div');
+    el.className = 'emoji-obj';
+    el.textContent = EMOJIS[Math.floor(Math.random() * EMOJIS.length)];
+    const x = Math.random() * (areaW - 50);
+    el.style.left = x + 'px';
+    el.style.top = '-60px';
+    gameArea.appendChild(el);
+    const obj = { el, y: -60, x, speed: 0.8 + level * 0.25 + Math.random() * 0.6, alive: true };
+    emojisOnScreen.push(obj);
+    el.addEventListener('click', e => { e.stopPropagation(); if (obj.alive) { obj.alive = false; explode(obj); } });
+    animate(obj, areaH);
+  }
+
+  function animate(obj, areaH) {
+    if (!gameActive || !obj.alive) return;
+    obj.y += obj.speed;
+    obj.el.style.top = obj.y + 'px';
+    if (obj.y >= areaH - 10) {
+      obj.alive = false;
+      obj.el.remove();
+      emojisOnScreen = emojisOnScreen.filter(o => o !== obj);
+      loseLife();
+      return;
+    }
+    requestAnimationFrame(() => animate(obj, areaH));
+  }
+
+  function explode(obj) {
+    const cx = obj.x + 22, cy = obj.y + 22;
+
+    for (let i = 0; i < 8; i++) {
+      const p = document.createElement('div');
+      const angle = (i / 8) * Math.PI * 2;
+      const dist  = 50 + Math.random() * 40;
+      p.style.cssText = `position:absolute;width:7px;height:7px;border-radius:50%;
+        left:${cx}px;top:${cy}px;background:${COLORS[i % COLORS.length]};
+        pointer-events:none;animation:fly 0.5s ease-out forwards;
+        --tx:${Math.cos(angle)*dist}px;--ty:${Math.sin(angle)*dist}px`;
+      gameArea.appendChild(p);
+      p.addEventListener('animationend', () => p.remove());
+    }
+
+    const boom = document.createElement('div');
+    boom.className = 'explosion';
+    boom.textContent = '💥';
+    boom.style.cssText = `left:${cx-20}px;top:${cy-20}px`;
+    gameArea.appendChild(boom);
+    boom.addEventListener('animationend', () => boom.remove());
+
+    combo++;
+    clearTimeout(comboTimer);
+    comboTimer = setTimeout(() => { combo = 0; comboEl.classList.remove('show'); }, 1200);
+
+    const pts = 10 * combo;
+    score += pts;
+    scoreEl.textContent = score;
+
+    const fs = document.createElement('div');
+    fs.className = 'floating-score';
+    fs.textContent = combo > 1 ? `+${pts} x${combo}!` : `+${pts}`;
+    fs.style.cssText = `left:${cx-20}px;top:${cy-10}px`;
+    gameArea.appendChild(fs);
+    fs.addEventListener('animationend', () => fs.remove());
+
+    if (combo > 1) { comboEl.textContent = `🔥 COMBO x${combo}`; comboEl.classList.add('show'); }
+
+    obj.el.remove();
+    emojisOnScreen = emojisOnScreen.filter(o => o !== obj);
+  }
+
+  function loseLife() {
+    lives--;
+    combo = 0;
+    comboEl.classList.remove('show');
+    updateLives();
+    if (lives <= 1) document.body.classList.add('danger');
+    if (lives <= 0) endGame();
+  }
+
+  function increaseLevel() {
+    if (!gameActive) return;
+    level++;
+    levelEl.textContent = level;
+  }
+
+  function endGame() {
+    gameActive = false;
+    clearTimeout(spawnTimeout);
+    clearInterval(levelInterval);
+    document.body.classList.remove('danger');
+    emojisOnScreen.forEach(o => { o.alive = false; o.el.remove(); });
+    emojisOnScreen = [];
+    overlay.innerHTML = `
+      <div class="icon">💀</div>
+      <h1>¡GAME OVER!</h1>
+      <p>Los emojis te ganaron esta vez...</p>
+      <div id="final-score">🏆 ${score} puntos • Nivel ${level}</div>
+      <button id="play-btn" onclick="startGame()">🔄 REINTENTAR</button>`;
+    overlay.style.display = 'flex';
+  }
+</script>
+</body>
+</html>
